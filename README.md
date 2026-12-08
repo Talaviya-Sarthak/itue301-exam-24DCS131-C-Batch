@@ -2,21 +2,20 @@
 
 MediSlot is a clinic appointment booking application for patients and doctors. It is being developed for the ITUE301 Advanced Web Development Frameworks practical examination (Set B).
 
-## Project status
+## Project structure
 
-The backend is in `backend/`. A React frontend and the measured evidence requested by the practical are not present yet; sections for them are included below as a submission checklist.
+- `frontend/` — React and Vite application
+- `backend/` — Express API, Mongoose models, middleware, and event listener
 
 ## Technology
 
-- Frontend: React and Vite (planned)
+- Frontend: React, Vite, and React Router
 - Backend: Node.js, Express, and MongoDB with Mongoose
 - Authentication: JWT and bcrypt
 - Caching: node-cache
 - Background events: Node.js EventEmitter
 
-## UI direction
-
-Use a **light theme** with a **skeuomorphic** visual style for the frontend. Keep the interface readable and provide clear feedback for loading, errors, appointment status, and actions.
+The interface uses a light skeuomorphic style, with tactile cards and controls, appointment status badges, and loading/error feedback.
 
 ## Prerequisites
 
@@ -26,7 +25,7 @@ Use a **light theme** with a **skeuomorphic** visual style for the frontend. Kee
 ## MongoDB and environment setup
 
 1. Start a MongoDB instance or create a MongoDB Atlas database.
-2. Create `backend/.env` with the following values:
+2. Copy `backend/.env.example` to `backend/.env` and set the following values:
 
    ```env
    MONGO_URI=mongodb://127.0.0.1:27017/medislot
@@ -43,7 +42,14 @@ Use a **light theme** with a **skeuomorphic** visual style for the frontend. Kee
    npm run seed
    ```
 
-The seed script inserts sample doctors and demo patient and doctor accounts. Use only in a local or test database, and change/remove demo credentials before any deployment.
+The seed script inserts four sample doctors (including one unavailable doctor) and demo accounts:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Doctor | `doctor@medislot.in` | `Doctor@123` |
+| Patient | `patient@medislot.in` | `Patient@123` |
+
+Use only in a local or test database, and change/remove demo credentials before any deployment.
 
 ## Run the backend
 
@@ -57,15 +63,14 @@ The API listens on port `5000` by default, or on the port configured by `PORT`. 
 
 ## Run the frontend
 
-The frontend has not been added yet. Once available, install and start it from the `frontend/` directory:
+From the repository root, copy `frontend/.env.example` to `frontend/.env` if you need to change the API URL, then install and start it:
 
 ```powershell
-cd frontend
-npm install
-npm run dev
+npm --prefix frontend install
+npm --prefix frontend run dev
 ```
 
-Configure the Vite API base URL in `frontend/.env` (for example, `VITE_API_URL=http://localhost:5000/api/v1`) and use it in the frontend API requests.
+The default API base URL is `http://localhost:5000/api/v1`. The frontend build can be checked with `npm --prefix frontend run build`.
 
 ## API overview
 
@@ -77,36 +82,52 @@ The backend mounts its versioned routes under `/api/v1`:
 | `POST` | `/api/v1/auth/login` | Authenticate and issue a JWT |
 | `GET` | `/api/v1/doctors` | List doctors |
 | `PATCH` | `/api/v1/doctors/:id` | Toggle doctor availability |
+| `GET` | `/api/v1/appointments/availability?doctorId=<id>&date=YYYY-MM-DD` | List booked time slots for a doctor and date |
 | `POST` | `/api/v1/appointments` | Book an appointment |
 | `GET` | `/api/v1/appointments/my` | List the signed-in patient's appointments |
+| `GET` | `/api/v1/appointments` | List appointments for the doctor panel |
 | `PATCH` | `/api/v1/appointments/:id/cancel` | Cancel an appointment |
 | `PATCH` | `/api/v1/appointments/:id/status` | Advance an appointment's status |
 
 Protected endpoints require `Authorization: Bearer <token>`. Access is further restricted by user role where applicable.
 
+The global request logger records the final status and response time. The 404 and error handlers return structured JSON without a stack trace. Validation errors map to 400, duplicate keys to 409, invalid ObjectIds to 400, and unexpected server errors to a generic 500 response.
+
+## Frontend features
+
+- Login and patient registration, with auth state stored through `AuthContext`.
+- Protected booking and appointment pages, plus a doctor-only panel loaded using `React.lazy` and `Suspense`.
+- Live doctor fee display; video visits use the reduced fee calculated for display and independently recomputed by the server.
+- Live slot availability disables already-booked times for the selected doctor and date; the API still rejects a conflicting booking if another patient takes the slot concurrently.
+- Appointment cards with formatted dates, status badges, video tags, and cancellation controls.
+- Patient-side status and visit-type filters operate on the fetched appointments without another API request.
+- Doctor tools show the appointment queue, advance valid appointment statuses, and toggle doctor availability.
+
 ## Appointment rules
 
 - Allowed time slots: `09:00`, `09:30`, `10:00`, `10:30`, `11:00`, `11:30`, `12:00`, and `12:30`.
 - A video visit costs 80% of the doctor's consultation fee, rounded to the nearest rupee. An in-person visit costs the full fee.
-- A doctor cannot have more than one non-cancelled appointment for the same date and time slot.
+- A doctor cannot have more than one non-cancelled appointment for the same date and time slot. A partial unique database index enforces this even if simultaneous requests reach separate server instances.
+- Booking a slot marks only that doctor/date/time combination unavailable; the doctor's global availability and other slots remain unchanged. The booking form disables occupied slots and refreshes availability when the doctor or date changes.
+- Cancelling a booked appointment releases its time slot for another patient.
 - Appointment statuses progress in order: `booked` → `checked-in` → `in-consultation` → `completed`.
 
 ## Richardson Maturity Model
 
-**Target: Level 2.** The API exposes resources at versioned URLs and uses HTTP methods and status codes to represent operations and outcomes. It does not currently document hypermedia controls (HATEOAS), so it is not presented as Level 3.
+**Level 2.** The API exposes versioned resource URLs and uses HTTP methods and status codes to represent operations and outcomes. It does not provide hypermedia controls (HATEOAS), so it does not reach Level 3.
 
 ## Performance and measurement evidence
 
-Record measurements from actual builds and Postman runs before submission; do not treat these placeholders as results.
+The bundle sizes below are from local Vite production builds of the current app before and after toggling the Doctor Panel route between eager and lazy loading. Sizes are uncompressed build output.
 
 ### Lazy-loaded Doctor Panel bundle
 
-| Build | Main JavaScript bundle size |
-| --- | --- |
-| Before lazy loading | Pending measurement |
-| After lazy loading | Pending measurement |
+| Build | Main JavaScript bundle | Doctor Panel chunk |
+| --- | ---: | ---: |
+| Before lazy loading | 186.50 kB | Included in main bundle |
+| After lazy loading | 183.63 kB | 4.26 kB |
 
-Attach evidence of the separate Doctor Panel chunk in the build output and of that chunk loading only when `/doctor` is opened under Slow 3G.
+The lazy build reported gzip sizes of 59.00 kB for the main JavaScript bundle and 1.69 kB for the Doctor Panel chunk. The build output confirms a separate chunk; capture a screenshot of that output and of the chunk loading only when `/doctor` is opened under Slow 3G.
 
 ### Doctor-list cache timings
 
@@ -114,29 +135,31 @@ Record three `MISS` and three `HIT` response times for `GET /api/v1/doctors`.
 
 | Request | Cache result | Response time |
 | --- | --- | --- |
-| 1 | MISS | Pending measurement |
-| 2 | MISS | Pending measurement |
-| 3 | MISS | Pending measurement |
-| Average | MISS | Pending calculation |
-| 1 | HIT | Pending measurement |
-| 2 | HIT | Pending measurement |
-| 3 | HIT | Pending measurement |
-| Average | HIT | Pending calculation |
+| 1 | MISS | 58.11 ms |
+| 2 | MISS | 26.21 ms |
+| 3 | MISS | 39.06 ms |
+| Average | MISS | 41.13 ms |
+| 1 | HIT | 24.23 ms |
+| 2 | HIT | 20.70 ms |
+| 3 | HIT | 21.33 ms |
+| Average | HIT | 22.09 ms |
 
-**Interpretation:** Add one sentence comparing the measured average `MISS` and `HIT` times.
+**Interpretation:** In this local HTTP measurement, cached `HIT` responses averaged 22.09 ms versus 41.13 ms for database-backed `MISS` responses.
+
+These six response times were measured against the local API with PowerShell's HTTP client, alternating each `MISS`/`HIT` pair after cache invalidation; repeat in Postman and capture its timing/header evidence for the report.
 
 ### Asynchronous reminder evidence
 
-Capture console output showing the request logger's `POST /api/v1/appointments` completion before the `[REMINDER] done` message. The booking response should not wait for the simulated reminder.
+The reminder listener logs `[REMINDER] start` and `[REMINDER] done` around a two-second simulated delay; the booking controller emits the event after saving and returns without waiting for that delay. Capture console output showing the request logger's POST completion before `[REMINDER] done`.
 
 ## Scaling analysis
 
-With three backend instances, each instance's in-memory node-cache can hold a different doctor list, so replace it with a shared cache such as Redis and invalidate the shared key on updates. An in-process EventEmitter delivers reminders only on the instance that receives the booking, so publish jobs to a shared queue and process them with workers. Two instances can pass a read-then-write slot check concurrently; enforce uniqueness atomically in the database (for example, with a suitable unique index/booking strategy) and handle conflicts. Stateless API instances should rely on shared infrastructure rather than instance-local state.
+With three backend instances, node-cache is not shared, so instances can return stale/inconsistent doctor data; use Redis and invalidate the shared key. An in-process EventEmitter only processes the reminder on the instance handling the booking; use a shared durable queue with separate workers. The partial unique database index prevents concurrent slot clashes across instances, while the preliminary clash query returns a clear conflict response for ordinary duplicate requests. Stateless API instances should rely on shared infrastructure rather than local memory.
 
 ## Submission evidence checklist
 
 - [ ] Public repository named `itue301-exam-[roll-number]-[batch]`
-- [ ] `/frontend`, `/backend`, this `README.md`, and a committed `.env.example` (never the real `.env`)
+- [ ] `/frontend`, `/backend`, this `README.md`, and committed environment examples (never real `.env` files)
 - [ ] Screenshots: appointments page and filters; successful booking; double-booking conflict; lazy bundle and Slow 3G load; cache `MISS` and `HIT`; asynchronous reminder log; saved MongoDB appointment
 - [ ] PDF report named `[RollNo]_SetB_Report.pdf`
 - [ ] Submit the public GitHub repository link, final commit SHA, and PDF through the faculty Google Form
