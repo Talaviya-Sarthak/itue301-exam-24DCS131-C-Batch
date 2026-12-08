@@ -81,11 +81,13 @@ The backend mounts its versioned routes under `/api/v1`:
 | `POST` | `/api/v1/auth/register` | Register a patient |
 | `POST` | `/api/v1/auth/login` | Authenticate and issue a JWT |
 | `GET` | `/api/v1/doctors` | List doctors |
+| `GET` | `/api/v1/doctors/:id` | Get a doctor |
 | `PATCH` | `/api/v1/doctors/:id` | Toggle doctor availability |
 | `GET` | `/api/v1/appointments/availability?doctorId=<id>&date=YYYY-MM-DD` | List booked time slots for a doctor and date |
 | `POST` | `/api/v1/appointments` | Book an appointment |
 | `GET` | `/api/v1/appointments/my` | List the signed-in patient's appointments |
 | `GET` | `/api/v1/appointments` | List appointments for the doctor panel |
+| `GET` | `/api/v1/appointments/:id` | Get an appointment (owner patient or doctor) |
 | `PATCH` | `/api/v1/appointments/:id/cancel` | Cancel an appointment |
 | `PATCH` | `/api/v1/appointments/:id/status` | Advance an appointment's status |
 
@@ -114,7 +116,7 @@ The global request logger records the final status and response time. The 404 an
 
 ## Richardson Maturity Model
 
-**Level 2.** The API exposes versioned resource URLs and uses HTTP methods and status codes to represent operations and outcomes. It does not provide hypermedia controls (HATEOAS), so it does not reach Level 3.
+**Level 3 (HATEOAS).** API responses include `_links` that identify related resources and available actions, including self, booking, cancellation, availability, and the doctor's next valid status transition. Clients can discover these next steps from the response instead of constructing every related URL themselves.
 
 ## Performance and measurement evidence
 
@@ -131,35 +133,30 @@ The lazy build reported gzip sizes of 59.00 kB for the main JavaScript bundle an
 
 ### Doctor-list cache timings
 
-Record three `MISS` and three `HIT` response times for `GET /api/v1/doctors`.
+The report screenshots show Postman response times for two `MISS` requests and two `HIT` requests. The practical asks for three of each, so collect one more of each and update the final averages before submission.
 
-| Request | Cache result | Response time |
-| --- | --- | --- |
-| 1 | MISS | 58.11 ms |
-| 2 | MISS | 26.21 ms |
-| 3 | MISS | 39.06 ms |
-| Average | MISS | 41.13 ms |
-| 1 | HIT | 24.23 ms |
-| 2 | HIT | 20.70 ms |
-| 3 | HIT | 21.33 ms |
-| Average | HIT | 22.09 ms |
+| Postman request | Cache result | Response time |
+| --- | --- | ---: |
+| 1 | MISS | 7 ms |
+| 2 | MISS | 15 ms |
+| Average | MISS | 11 ms (provisional; 2 samples) |
+| 1 | HIT | 3 ms |
+| 2 | HIT | 5 ms |
+| Average | HIT | 4 ms (provisional; 2 samples) |
 
-**Interpretation:** In this local HTTP measurement, cached `HIT` responses averaged 22.09 ms versus 41.13 ms for database-backed `MISS` responses.
+**Interpretation:** Across the two captured Postman requests so far, `HIT` averaged 4 ms versus 11 ms for `MISS`; collect the third of each and recalculate the final averages.
 
-These six response times were measured against the local API with PowerShell's HTTP client, alternating each `MISS`/`HIT` pair after cache invalidation; repeat in Postman and capture its timing/header evidence for the report.
+For each timing pair, request `GET /api/v1/doctors` once for a `MISS`, then send it again for a `HIT`. To produce another `MISS`, use the doctor availability `PATCH` endpoint to invalidate the cache before repeating the GET pair.
+
+Supplemental local measurements taken with PowerShell (not the required Postman evidence): `MISS` results were 58.11, 26.21, and 39.06 ms (average 41.13 ms); `HIT` results were 24.23, 20.70, and 21.33 ms (average 22.09 ms).
 
 ### Asynchronous reminder evidence
 
-The reminder listener logs `[REMINDER] start` and `[REMINDER] done` around a two-second simulated delay; the booking controller emits the event after saving and returns without waiting for that delay. Capture console output showing the request logger's POST completion before `[REMINDER] done`.
+The reminder listener logs `[REMINDER] start` and `[REMINDER] done` around a two-second simulated delay; the booking controller emits the event after saving and returns without waiting for that delay. The supplied console screenshot shows the request logger's `POST /api/v1/appointments` 201 completion before `[REMINDER] done`.
 
 ## Scaling analysis
 
-With three backend instances, node-cache is not shared, so instances can return stale/inconsistent doctor data; use Redis and invalidate the shared key. An in-process EventEmitter only processes the reminder on the instance handling the booking; use a shared durable queue with separate workers. The partial unique database index prevents concurrent slot clashes across instances, while the preliminary clash query returns a clear conflict response for ordinary duplicate requests. Stateless API instances should rely on shared infrastructure rather than local memory.
-
-## Submission evidence checklist
-
-- [ ] Public repository named `itue301-exam-[roll-number]-[batch]`
-- [ ] `/frontend`, `/backend`, this `README.md`, and committed environment examples (never real `.env` files)
-- [ ] Screenshots: appointments page and filters; successful booking; double-booking conflict; lazy bundle and Slow 3G load; cache `MISS` and `HIT`; asynchronous reminder log; saved MongoDB appointment
-- [ ] PDF report named `[RollNo]_SetB_Report.pdf`
-- [ ] Submit the public GitHub repository link, final commit SHA, and PDF through the faculty Google Form
+With three instances, `node-cache` is local to each process and can return stale or inconsistent doctor data; replace it with shared Redis and invalidate the shared key.
+An in-process `EventEmitter` handles a reminder only on the instance receiving the booking; publish reminders to a shared durable queue for workers.
+Two simultaneous slot checks can pass on different instances; the partial unique MongoDB index atomically prevents duplicate active bookings and returns a conflict.
+Stateless API instances should keep no coordination state in local memory and rely on shared services such as Redis, MongoDB, and the queue.

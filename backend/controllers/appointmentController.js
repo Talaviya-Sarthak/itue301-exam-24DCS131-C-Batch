@@ -3,6 +3,7 @@ const Appointment = require('../models/Appointment');
 const Doctor = require('../models/Doctor');
 const appointmentEvents = require('../events/appointmentEvents');
 const parseMidnightUTC = require('../utils/appointmentDate');
+const { appointmentResource } = require('../utils/resourceLinks');
 
 const STATUS_TRANSITIONS = {
   booked: 'checked-in',
@@ -44,6 +45,13 @@ const getSlotAvailability = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       bookedTimeSlots: [...new Set(appointments.map((appointment) => appointment.timeSlot))],
+      _links: {
+        self: {
+          href: `/api/v1/appointments/availability?doctorId=${encodeURIComponent(doctorId)}&date=${encodeURIComponent(date)}`,
+          method: 'GET',
+        },
+        bookAppointment: { href: '/api/v1/appointments', method: 'POST' },
+      },
     });
   } catch (err) {
     return next(err);
@@ -75,6 +83,12 @@ const bookAppointment = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         message: 'This slot is already booked for the selected doctor and date',
+        _links: {
+          availability: {
+            href: `/api/v1/appointments/availability?doctorId=${encodeURIComponent(doctorId)}&date=${encodeURIComponent(req.body.date)}`,
+            method: 'GET',
+          },
+        },
       });
     }
 
@@ -105,7 +119,11 @@ const bookAppointment = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      appointment,
+      appointment: appointmentResource(appointment, 'patient'),
+      _links: {
+        myAppointments: { href: '/api/v1/appointments/my', method: 'GET' },
+        doctors: { href: '/api/v1/doctors', method: 'GET' },
+      },
     });
   } catch (err) {
     return next(err);
@@ -120,7 +138,47 @@ const getMyAppointments = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      appointments,
+      appointments: appointments.map((appointment) => appointmentResource(appointment, 'patient')),
+      _links: {
+        self: { href: '/api/v1/appointments/my', method: 'GET' },
+        bookAppointment: { href: '/api/v1/appointments', method: 'POST' },
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+const getAppointmentById = async (req, res, next) => {
+  try {
+    const appointment = await Appointment.findById(req.params.id)
+      .populate('doctorId', 'name specialization')
+      .populate('patientId', 'name phone');
+
+    if (!appointment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Appointment not found',
+      });
+    }
+
+    if (req.user.role === 'patient' && appointment.patientId._id.toString() !== req.user.id) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: you can only view your own appointment',
+      });
+    }
+
+    const role = req.user.role === 'doctor' ? 'doctor' : 'patient';
+    return res.status(200).json({
+      success: true,
+      appointment: appointmentResource(appointment, role),
+      _links: {
+        collection: {
+          href: role === 'doctor' ? '/api/v1/appointments' : '/api/v1/appointments/my',
+          method: 'GET',
+        },
+      },
     });
   } catch (err) {
     return next(err);
@@ -136,7 +194,11 @@ const getAllAppointments = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      appointments,
+      appointments: appointments.map((appointment) => appointmentResource(appointment, 'doctor')),
+      _links: {
+        self: { href: '/api/v1/appointments', method: 'GET' },
+        doctors: { href: '/api/v1/doctors', method: 'GET' },
+      },
     });
   } catch (err) {
     return next(err);
@@ -173,7 +235,10 @@ const cancelAppointment = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      appointment,
+      appointment: appointmentResource(appointment, 'patient'),
+      _links: {
+        myAppointments: { href: '/api/v1/appointments/my', method: 'GET' },
+      },
     });
   } catch (err) {
     return next(err);
@@ -212,7 +277,10 @@ const updateAppointmentStatus = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      appointment,
+      appointment: appointmentResource(appointment, 'doctor'),
+      _links: {
+        appointmentQueue: { href: '/api/v1/appointments', method: 'GET' },
+      },
     });
   } catch (err) {
     return next(err);
@@ -223,6 +291,7 @@ module.exports = {
   getSlotAvailability,
   bookAppointment,
   getMyAppointments,
+  getAppointmentById,
   getAllAppointments,
   cancelAppointment,
   updateAppointmentStatus,
